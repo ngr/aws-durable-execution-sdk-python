@@ -41,7 +41,7 @@ from aws_durable_execution_sdk_python.serdes import (
     SerDes,
     deserialize,
 )
-from aws_durable_execution_sdk_python.state import ExecutionState  # noqa: TCH001
+from aws_durable_execution_sdk_python.state import ExecutionState  # noqa: TC001
 from aws_durable_execution_sdk_python.threading import OrderedCounter
 from aws_durable_execution_sdk_python.types import (
     BatchResult,
@@ -74,7 +74,7 @@ logger = logging.getLogger(__name__)
 PASS_THROUGH_SERDES: SerDes[Any] = PassThroughSerDes()
 
 
-class durable_step(Generic[T]):
+class durable_step(Generic[T]):  # noqa: N801
     """Decorator that wraps a callable for use in durable step operations.
 
     This decorator uses the descriptor protocol to automatically detect whether
@@ -103,7 +103,7 @@ class durable_step(Generic[T]):
     - The _original_name attribute is set for operation identification
     """
 
-    def __init__(self, func: Callable[Concatenate[StepContext, Params], T]) -> None:
+    def __init__(self, func: Callable[..., T]) -> None:
         self.func = func
         self.__name__ = func.__name__
         self.__doc__ = func.__doc__
@@ -138,7 +138,7 @@ class durable_step(Generic[T]):
         return function_with_arguments
 
 
-class durable_with_child_context(Generic[T]):
+class durable_with_child_context(Generic[T]):  # noqa: N801
     """Decorator that wraps a callable for use in durable child context operations.
 
     This decorator uses the descriptor protocol to automatically detect whether
@@ -202,7 +202,7 @@ class durable_with_child_context(Generic[T]):
         return function_with_arguments
 
 
-class durable_wait_for_callback(Generic[T]):
+class durable_wait_for_callback(Generic[T]):  # noqa: N801
     """Decorator that wraps a callable into a wait_for_callback submitter function.
 
     This decorator uses the descriptor protocol to automatically detect whether
@@ -247,9 +247,7 @@ class durable_wait_for_callback(Generic[T]):
     - The _original_name attribute is set for operation identification
     """
 
-    def __init__(
-        self, func: Callable[Concatenate[str, WaitForCallbackContext, Params], T]
-    ) -> None:
+    def __init__(self, func: Callable[..., T]) -> None:
         self.func = func
         self.__name__ = func.__name__
         self.__doc__ = func.__doc__

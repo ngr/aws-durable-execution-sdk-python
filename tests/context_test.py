@@ -16,7 +16,13 @@ from aws_durable_execution_sdk_python.config import (
     ParallelConfig,
     StepConfig,
 )
-from aws_durable_execution_sdk_python.context import Callback, DurableContext
+from aws_durable_execution_sdk_python.context import (
+    Callback,
+    DurableContext,
+    durable_step,
+    durable_wait_for_callback,
+    durable_with_child_context,
+)
 from aws_durable_execution_sdk_python.exceptions import (
     CallbackError,
     SuspendExecution,
@@ -31,6 +37,10 @@ from aws_durable_execution_sdk_python.lambda_service import (
     OperationType,
 )
 from aws_durable_execution_sdk_python.state import CheckpointedResult, ExecutionState
+from aws_durable_execution_sdk_python.types import (
+    StepContext,
+    WaitForCallbackContext,
+)
 from aws_durable_execution_sdk_python.waits import (
     WaitForConditionConfig,
     WaitForConditionDecision,
@@ -1851,3 +1861,467 @@ def test_invoke_without_tenant_id_defaults_to_none(mock_executor_class):
     call_args = mock_executor_class.call_args[1]
     assert isinstance(call_args["config"], InvokeConfig)
     assert call_args["config"].tenant_id is None
+
+
+# region decorator tests
+
+
+class TestDurableStepDecorator:
+    """Tests for the durable_step decorator class."""
+
+    def test_durable_step_plain_function_no_args(self):
+        """Test durable_step with a plain function that has no extra args."""
+
+        @durable_step
+        def my_step(ctx: StepContext) -> str:
+            return "result"
+
+        wrapped = my_step()
+        assert callable(wrapped)
+        assert wrapped._original_name == "my_step"  # noqa: SLF001
+
+        mock_ctx = Mock(spec=StepContext)
+        result = wrapped(mock_ctx)
+        assert result == "result"
+
+    def test_durable_step_plain_function_with_args(self):
+        """Test durable_step with a plain function that has extra args."""
+
+        @durable_step
+        def my_step(ctx: StepContext, a: int, b: str) -> str:
+            return f"result: {a} {b}"
+
+        wrapped = my_step(42, "hello")
+        assert callable(wrapped)
+        assert wrapped._original_name == "my_step"  # noqa: SLF001
+
+        mock_ctx = Mock(spec=StepContext)
+        result = wrapped(mock_ctx)
+        assert result == "result: 42 hello"
+
+    def test_durable_step_plain_function_with_kwargs(self):
+        """Test durable_step with a plain function using kwargs."""
+
+        @durable_step
+        def my_step(ctx: StepContext, a: int, b: str = "default") -> str:
+            return f"result: {a} {b}"
+
+        wrapped = my_step(a=10, b="custom")
+        mock_ctx = Mock(spec=StepContext)
+        result = wrapped(mock_ctx)
+        assert result == "result: 10 custom"
+
+    def test_durable_step_instance_method_no_args(self):
+        """Test durable_step with an instance method that has no extra args."""
+
+        class MyClass:
+            def __init__(self, prefix: str):
+                self.prefix = prefix
+
+            @durable_step
+            def my_method(self, ctx: StepContext) -> str:
+                return f"{self.prefix}: result"
+
+        obj = MyClass("test")
+        wrapped = obj.my_method()
+        assert callable(wrapped)
+        assert wrapped._original_name == "my_method"  # noqa: SLF001
+
+        mock_ctx = Mock(spec=StepContext)
+        result = wrapped(mock_ctx)
+        assert result == "test: result"
+
+    def test_durable_step_instance_method_with_args(self):
+        """Test durable_step with an instance method that has extra args."""
+
+        class MyClass:
+            def __init__(self, multiplier: int):
+                self.multiplier = multiplier
+
+            @durable_step
+            def my_method(self, ctx: StepContext, value: int) -> int:
+                return value * self.multiplier
+
+        obj = MyClass(3)
+        wrapped = obj.my_method(10)
+        assert callable(wrapped)
+
+        mock_ctx = Mock(spec=StepContext)
+        result = wrapped(mock_ctx)
+        assert result == 30
+
+    def test_durable_step_instance_method_with_kwargs(self):
+        """Test durable_step with an instance method using kwargs."""
+
+        class MyClass:
+            def __init__(self, base: str):
+                self.base = base
+
+            @durable_step
+            def my_method(
+                self, ctx: StepContext, suffix: str, separator: str = "-"
+            ) -> str:
+                return f"{self.base}{separator}{suffix}"
+
+        obj = MyClass("prefix")
+        wrapped = obj.my_method(suffix="end", separator="_")
+
+        mock_ctx = Mock(spec=StepContext)
+        result = wrapped(mock_ctx)
+        assert result == "prefix_end"
+
+    def test_durable_step_preserves_function_name(self):
+        """Test that durable_step preserves __name__ attribute."""
+
+        @durable_step
+        def my_named_function(ctx: StepContext) -> str:
+            return "result"
+
+        assert my_named_function.__name__ == "my_named_function"
+
+    def test_durable_step_preserves_docstring(self):
+        """Test that durable_step preserves __doc__ attribute."""
+
+        @durable_step
+        def my_documented_function(ctx: StepContext) -> str:
+            """This is my docstring."""
+            return "result"
+
+        assert my_documented_function.__doc__ == """This is my docstring."""
+
+    def test_durable_step_class_access_returns_descriptor(self):
+        """Test that accessing decorated method on class returns the descriptor."""
+
+        class MyClass:
+            @durable_step
+            def my_method(self, ctx: StepContext) -> str:
+                return "result"
+
+        # Accessing on class (not instance) should return the descriptor itself
+        assert isinstance(MyClass.my_method, durable_step)
+
+    def test_durable_step_multiple_instances(self):
+        """Test durable_step works correctly with multiple instances."""
+
+        class MyClass:
+            def __init__(self, value: int):
+                self.value = value
+
+            @durable_step
+            def get_value(self, ctx: StepContext) -> int:
+                return self.value
+
+        obj1 = MyClass(100)
+        obj2 = MyClass(200)
+
+        mock_ctx = Mock(spec=StepContext)
+
+        wrapped1 = obj1.get_value()
+        wrapped2 = obj2.get_value()
+
+        assert wrapped1(mock_ctx) == 100
+        assert wrapped2(mock_ctx) == 200
+
+
+class TestDurableWithChildContextDecorator:
+    """Tests for the durable_with_child_context decorator class."""
+
+    def test_durable_with_child_context_plain_function_no_args(self):
+        """Test durable_with_child_context with a plain function."""
+
+        @durable_with_child_context
+        def my_child_op(ctx: DurableContext) -> str:
+            return "child result"
+
+        wrapped = my_child_op()
+        assert callable(wrapped)
+        assert wrapped._original_name == "my_child_op"  # noqa: SLF001
+
+        mock_ctx = Mock(spec=DurableContext)
+        result = wrapped(mock_ctx)
+        assert result == "child result"
+
+    def test_durable_with_child_context_plain_function_with_args(self):
+        """Test durable_with_child_context with args."""
+
+        @durable_with_child_context
+        def my_child_op(ctx: DurableContext, x: int, y: int) -> int:
+            return x + y
+
+        wrapped = my_child_op(5, 3)
+        assert callable(wrapped)
+
+        mock_ctx = Mock(spec=DurableContext)
+        result = wrapped(mock_ctx)
+        assert result == 8
+
+    def test_durable_with_child_context_instance_method_no_args(self):
+        """Test durable_with_child_context with an instance method."""
+
+        class MyService:
+            def __init__(self, name: str):
+                self.name = name
+
+            @durable_with_child_context
+            def process(self, ctx: DurableContext) -> str:
+                return f"processed by {self.name}"
+
+        service = MyService("ServiceA")
+        wrapped = service.process()
+        assert callable(wrapped)
+        assert wrapped._original_name == "process"  # noqa: SLF001
+
+        mock_ctx = Mock(spec=DurableContext)
+        result = wrapped(mock_ctx)
+        assert result == "processed by ServiceA"
+
+    def test_durable_with_child_context_instance_method_with_args(self):
+        """Test durable_with_child_context with an instance method and args."""
+
+        class Calculator:
+            def __init__(self, base: int):
+                self.base = base
+
+            @durable_with_child_context
+            def add(self, ctx: DurableContext, value: int) -> int:
+                return self.base + value
+
+        calc = Calculator(100)
+        wrapped = calc.add(50)
+
+        mock_ctx = Mock(spec=DurableContext)
+        result = wrapped(mock_ctx)
+        assert result == 150
+
+    def test_durable_with_child_context_instance_method_with_kwargs(self):
+        """Test durable_with_child_context with kwargs."""
+
+        class Formatter:
+            def __init__(self, template: str):
+                self.template = template
+
+            @durable_with_child_context
+            def format(self, ctx: DurableContext, name: str, count: int = 1) -> str:
+                return self.template.format(name=name, count=count)
+
+        formatter = Formatter("{name}: {count}")
+        wrapped = formatter.format(name="items", count=42)
+
+        mock_ctx = Mock(spec=DurableContext)
+        result = wrapped(mock_ctx)
+        assert result == "items: 42"
+
+    def test_durable_with_child_context_preserves_metadata(self):
+        """Test that decorator preserves function metadata."""
+
+        @durable_with_child_context
+        def documented_function(ctx: DurableContext) -> str:
+            """My documentation."""
+            return "result"
+
+        assert documented_function.__name__ == "documented_function"
+        assert documented_function.__doc__ == """My documentation."""
+
+    def test_durable_with_child_context_class_access(self):
+        """Test accessing decorated method on class returns descriptor."""
+
+        class MyClass:
+            @durable_with_child_context
+            def my_method(self, ctx: DurableContext) -> str:
+                return "result"
+
+        assert isinstance(MyClass.my_method, durable_with_child_context)
+
+    def test_durable_with_child_context_multiple_instances(self):
+        """Test decorator works with multiple instances."""
+
+        class Counter:
+            def __init__(self, start: int):
+                self.count = start
+
+            @durable_with_child_context
+            def get_count(self, ctx: DurableContext) -> int:
+                return self.count
+
+        c1 = Counter(10)
+        c2 = Counter(20)
+
+        mock_ctx = Mock(spec=DurableContext)
+
+        assert c1.get_count()(mock_ctx) == 10
+        assert c2.get_count()(mock_ctx) == 20
+
+
+class TestDurableWaitForCallbackDecorator:
+    """Tests for the durable_wait_for_callback decorator class."""
+
+    def test_durable_wait_for_callback_plain_function_no_args(self):
+        """Test durable_wait_for_callback with a plain function."""
+        mock_external_call = Mock()
+
+        @durable_wait_for_callback
+        def submit_task(callback_id: str, ctx: WaitForCallbackContext) -> None:
+            mock_external_call(callback_id)
+
+        wrapped = submit_task()
+        assert callable(wrapped)
+        assert wrapped._original_name == "submit_task"  # noqa: SLF001
+
+        mock_ctx = Mock(spec=WaitForCallbackContext)
+        wrapped("cb-123", mock_ctx)
+        mock_external_call.assert_called_once_with("cb-123")
+
+    def test_durable_wait_for_callback_plain_function_with_args(self):
+        """Test durable_wait_for_callback with args."""
+        mock_external_call = Mock()
+
+        @durable_wait_for_callback
+        def submit_task(
+            callback_id: str, ctx: WaitForCallbackContext, task_name: str, priority: int
+        ) -> None:
+            mock_external_call(callback_id, task_name, priority)
+
+        wrapped = submit_task("my_task", 5)
+        assert callable(wrapped)
+
+        mock_ctx = Mock(spec=WaitForCallbackContext)
+        wrapped("cb-456", mock_ctx)
+        mock_external_call.assert_called_once_with("cb-456", "my_task", 5)
+
+    def test_durable_wait_for_callback_instance_method_no_args(self):
+        """Test durable_wait_for_callback with an instance method."""
+        mock_external_call = Mock()
+
+        class TaskSubmitter:
+            def __init__(self, service_url: str):
+                self.service_url = service_url
+
+            @durable_wait_for_callback
+            def submit(self, callback_id: str, ctx: WaitForCallbackContext) -> None:
+                mock_external_call(self.service_url, callback_id)
+
+        submitter = TaskSubmitter("https://api.example.com")
+        wrapped = submitter.submit()
+        assert callable(wrapped)
+        assert wrapped._original_name == "submit"  # noqa: SLF001
+
+        mock_ctx = Mock(spec=WaitForCallbackContext)
+        wrapped("cb-789", mock_ctx)
+        mock_external_call.assert_called_once_with("https://api.example.com", "cb-789")
+
+    def test_durable_wait_for_callback_instance_method_with_args(self):
+        """Test durable_wait_for_callback with an instance method and args."""
+        mock_external_call = Mock()
+
+        class JobQueue:
+            def __init__(self, queue_name: str):
+                self.queue_name = queue_name
+
+            @durable_wait_for_callback
+            def enqueue(
+                self,
+                callback_id: str,
+                ctx: WaitForCallbackContext,
+                job_type: str,
+                payload: dict,
+            ) -> None:
+                mock_external_call(self.queue_name, callback_id, job_type, payload)
+
+        queue = JobQueue("high-priority")
+        wrapped = queue.enqueue("process", {"data": "value"})
+
+        mock_ctx = Mock(spec=WaitForCallbackContext)
+        wrapped("cb-abc", mock_ctx)
+        mock_external_call.assert_called_once_with(
+            "high-priority", "cb-abc", "process", {"data": "value"}
+        )
+
+    def test_durable_wait_for_callback_instance_method_with_kwargs(self):
+        """Test durable_wait_for_callback with kwargs."""
+        mock_external_call = Mock()
+
+        class NotificationService:
+            def __init__(self, sender: str):
+                self.sender = sender
+
+            @durable_wait_for_callback
+            def notify(
+                self,
+                callback_id: str,
+                ctx: WaitForCallbackContext,
+                recipient: str,
+                message: str = "Hello",
+            ) -> None:
+                mock_external_call(self.sender, callback_id, recipient, message)
+
+        service = NotificationService("system@example.com")
+        wrapped = service.notify(recipient="user@example.com", message="Custom msg")
+
+        mock_ctx = Mock(spec=WaitForCallbackContext)
+        wrapped("cb-notify", mock_ctx)
+        mock_external_call.assert_called_once_with(
+            "system@example.com", "cb-notify", "user@example.com", "Custom msg"
+        )
+
+    def test_durable_wait_for_callback_preserves_metadata(self):
+        """Test that decorator preserves function metadata."""
+
+        @durable_wait_for_callback
+        def documented_submitter(
+            callback_id: str, ctx: WaitForCallbackContext
+        ) -> None:
+            """Submit to external system."""
+
+        assert documented_submitter.__name__ == "documented_submitter"
+        assert documented_submitter.__doc__ == """Submit to external system."""
+
+    def test_durable_wait_for_callback_class_access(self):
+        """Test accessing decorated method on class returns descriptor."""
+
+        class MyClass:
+            @durable_wait_for_callback
+            def my_method(
+                self, callback_id: str, ctx: WaitForCallbackContext
+            ) -> None:
+                pass
+
+        assert isinstance(MyClass.my_method, durable_wait_for_callback)
+
+    def test_durable_wait_for_callback_multiple_instances(self):
+        """Test decorator works with multiple instances."""
+        calls = []
+
+        class Worker:
+            def __init__(self, worker_id: str):
+                self.worker_id = worker_id
+
+            @durable_wait_for_callback
+            def process(self, callback_id: str, ctx: WaitForCallbackContext) -> None:
+                calls.append((self.worker_id, callback_id))
+
+        w1 = Worker("worker-1")
+        w2 = Worker("worker-2")
+
+        mock_ctx = Mock(spec=WaitForCallbackContext)
+
+        w1.process()("cb-1", mock_ctx)
+        w2.process()("cb-2", mock_ctx)
+
+        assert calls == [("worker-1", "cb-1"), ("worker-2", "cb-2")]
+
+    def test_durable_wait_for_callback_return_value(self):
+        """Test that durable_wait_for_callback can return values."""
+
+        @durable_wait_for_callback
+        def submit_with_result(
+            callback_id: str, ctx: WaitForCallbackContext, data: str
+        ) -> str:
+            return f"submitted: {callback_id} with {data}"
+
+        wrapped = submit_with_result("test-data")
+        mock_ctx = Mock(spec=WaitForCallbackContext)
+        result = wrapped("cb-result", mock_ctx)
+        assert result == "submitted: cb-result with test-data"
+
+
+# endregion decorator tests
