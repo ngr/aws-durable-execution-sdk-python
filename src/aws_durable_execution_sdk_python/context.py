@@ -74,52 +74,142 @@ logger = logging.getLogger(__name__)
 PASS_THROUGH_SERDES: SerDes[Any] = PassThroughSerDes()
 
 
-def durable_step(
-    func: Callable[Concatenate[StepContext, Params], T],
-) -> Callable[Params, Callable[[StepContext], T]]:
-    """Wrap your callable into a named function that a Durable step can run."""
+class durable_step(Generic[T]):
+    """Decorator that wraps a callable for use in durable step operations.
 
-    def wrapper(*args, **kwargs):
-        def function_with_arguments(context: StepContext):
-            return func(context, *args, **kwargs)
+    This decorator uses the descriptor protocol to automatically detect whether
+    it's decorating a plain function or a class method, ensuring correct parameter
+    ordering in both cases.
 
-        function_with_arguments._original_name = func.__name__  # noqa: SLF001
+    For plain functions:
+        @durable_step
+        def my_step(step_context: StepContext, arg: str) -> str:
+            return f"Result: {arg}"
+
+        # Usage: context.step(my_step(arg="value"))
+
+    For class methods:
+        class MyClass:
+            @durable_step
+            def my_method(self, step_context: StepContext, arg: str) -> str:
+                return f"{self.value}: {arg}"
+
+        # Usage: obj = MyClass()
+        #        context.step(obj.my_method(arg="value"))
+
+    The decorator ensures that:
+    - For functions: StepContext is injected as the first parameter
+    - For methods: self is preserved as the first parameter, StepContext as second
+    - The _original_name attribute is set for operation identification
+    """
+
+    def __init__(self, func: Callable[Concatenate[StepContext, Params], T]) -> None:
+        self.func = func
+        self.__name__ = func.__name__
+        self.__doc__ = func.__doc__
+
+    def __get__(
+        self, obj: object | None, objtype: type | None = None
+    ) -> Callable[..., Callable[[StepContext], T]]:
+        """Called when the decorator is accessed as a method attribute."""
+        if obj is None:
+            return self  # type: ignore
+
+        def wrapper(
+            *args: Params.args, **kwargs: Params.kwargs
+        ) -> Callable[[StepContext], T]:
+            def function_with_arguments(context: StepContext) -> T:
+                return self.func(obj, context, *args, **kwargs)  # type: ignore
+
+            function_with_arguments._original_name = self.func.__name__  # type: ignore  # noqa: SLF001
+            return function_with_arguments
+
+        return wrapper
+
+    def __call__(
+        self, *args: Params.args, **kwargs: Params.kwargs
+    ) -> Callable[[StepContext], T]:
+        """Called when the decorator is used on a plain function."""
+
+        def function_with_arguments(context: StepContext) -> T:
+            return self.func(context, *args, **kwargs)
+
+        function_with_arguments._original_name = self.func.__name__  # type: ignore  # noqa: SLF001
         return function_with_arguments
 
-    return wrapper
 
+class durable_with_child_context(Generic[T]):
+    """Decorator that wraps a callable for use in durable child context operations.
 
-def durable_with_child_context(
-    func: Callable[Concatenate[DurableContext, Params], T],
-) -> Callable[Params, Callable[[DurableContext], T]]:
-    """Wrap your callable into a Durable child context."""
+    This decorator uses the descriptor protocol to automatically detect whether
+    it's decorating a plain function or a class method, ensuring correct parameter
+    ordering in both cases.
 
-    def wrapper(*args, **kwargs):
-        def function_with_arguments(child_context: DurableContext):
-            return func(child_context, *args, **kwargs)
+    For plain functions:
+        @durable_with_child_context
+        def my_child_op(context: DurableContext, arg: str) -> str:
+            return context.step(some_step(arg))
 
-        function_with_arguments._original_name = func.__name__  # noqa: SLF001
+        # Usage: context.run_in_child_context(my_child_op(arg="value"))
+
+    For class methods:
+        class MyClass:
+            @durable_with_child_context
+            def my_method(self, context: DurableContext, arg: str) -> str:
+                return context.step(some_step(f"{self.prefix}: {arg}"))
+
+        # Usage: obj = MyClass()
+        #        context.run_in_child_context(obj.my_method(arg="value"))
+
+    The decorator ensures that:
+    - For functions: DurableContext is injected as the first parameter
+    - For methods: self is preserved as the first parameter, DurableContext as second
+    - The _original_name attribute is set for operation identification
+    """
+
+    def __init__(
+        self, func: Callable[Concatenate[DurableContext, Params], T]
+    ) -> None:
+        self.func = func
+        self.__name__ = func.__name__
+        self.__doc__ = func.__doc__
+
+    def __get__(
+        self,
+        obj: object | None,
+        objtype: type | None = None
+    ) -> Callable[..., Callable[[DurableContext], T]]:
+        """Called when the decorator is accessed as a method attribute."""
+        if obj is None:
+            return self  # type: ignore
+
+        def wrapper(*args: Params.args, **kwargs: Params.kwargs) -> Callable[[DurableContext], T]:
+            def function_with_arguments(child_context: DurableContext) -> T:
+                return self.func(obj, child_context, *args, **kwargs)  # type: ignore
+
+            function_with_arguments._original_name = self.func.__name__  # type: ignore  # noqa: SLF001
+            return function_with_arguments
+
+        return wrapper
+
+    def __call__(self, *args: Params.args, **kwargs: Params.kwargs) -> Callable[[DurableContext], T]:
+        """Called when the decorator is used on a plain function."""
+
+        def function_with_arguments(child_context: DurableContext) -> T:
+            return self.func(child_context, *args, **kwargs)
+
+        function_with_arguments._original_name = self.func.__name__  # type: ignore  # noqa: SLF001
         return function_with_arguments
 
-    return wrapper
 
+class durable_wait_for_callback(Generic[T]):
+    """Decorator that wraps a callable into a wait_for_callback submitter function.
 
-def durable_wait_for_callback(
-    func: Callable[Concatenate[str, WaitForCallbackContext, Params], T],
-) -> Callable[Params, Callable[[str, WaitForCallbackContext], T]]:
-    """Wrap your callable into a wait_for_callback submitter function.
+    This decorator uses the descriptor protocol to automatically detect whether
+    it's decorating a plain function or a class method, ensuring correct parameter
+    ordering in both cases.
 
-    This decorator allows you to define a submitter function with additional
-    parameters that will be bound when called.
-
-    Args:
-        func: A callable that takes callback_id, context, and additional parameters
-
-    Returns:
-        A wrapper function that binds the additional parameters and returns
-        a submitter function compatible with wait_for_callback
-
-    Example:
+    For plain functions:
         @durable_wait_for_callback
         def submit_to_external_system(
             callback_id: str,
@@ -134,20 +224,70 @@ def durable_wait_for_callback(
                 callback_id=callback_id
             )
 
-        # Usage in durable handler:
-        result = context.wait_for_callback(
-            submit_to_external_system("my_task", priority=5)
-        )
+        # Usage: context.wait_for_callback(submit_to_external_system("my_task", priority=5))
+
+    For class methods:
+        class MyService:
+            @durable_wait_for_callback
+            def submit_task(
+                self,
+                callback_id: str,
+                context: WaitForCallbackContext,
+                task_name: str
+            ):
+                context.logger.info(f"Submitting {task_name} via {self.service_name}")
+                self.client.submit(task_name=task_name, callback_id=callback_id)
+
+        # Usage: service = MyService()
+        #        context.wait_for_callback(service.submit_task("my_task"))
+
+    The decorator ensures that:
+    - For functions: callback_id and context are injected as the first two parameters
+    - For methods: self is preserved as the first parameter, callback_id and context follow
+    - The _original_name attribute is set for operation identification
     """
 
-    def wrapper(*args, **kwargs):
-        def submitter_with_arguments(callback_id: str, context: WaitForCallbackContext):
-            return func(callback_id, context, *args, **kwargs)
+    def __init__(
+        self, func: Callable[Concatenate[str, WaitForCallbackContext, Params], T]
+    ) -> None:
+        self.func = func
+        self.__name__ = func.__name__
+        self.__doc__ = func.__doc__
 
-        submitter_with_arguments._original_name = func.__name__  # noqa: SLF001
+    def __get__(
+        self,
+        obj: object | None,
+        objtype: type | None = None
+    ) -> Callable[..., Callable[[str, WaitForCallbackContext], T]]:
+        """Called when the decorator is accessed as a method attribute."""
+        if obj is None:
+            return self  # type: ignore
+
+        def wrapper(
+            *args: Params.args, **kwargs: Params.kwargs
+        ) -> Callable[[str, WaitForCallbackContext], T]:
+            def submitter_with_arguments(
+                callback_id: str, context: WaitForCallbackContext
+            ) -> T:
+                return self.func(obj, callback_id, context, *args, **kwargs)  # type: ignore
+
+            submitter_with_arguments._original_name = self.func.__name__  # type: ignore  # noqa: SLF001
+            return submitter_with_arguments
+
+        return wrapper
+
+    def __call__(
+        self, *args: Params.args, **kwargs: Params.kwargs
+    ) -> Callable[[str, WaitForCallbackContext], T]:
+        """Called when the decorator is used on a plain function."""
+
+        def submitter_with_arguments(
+            callback_id: str, context: WaitForCallbackContext
+        ) -> T:
+            return self.func(callback_id, context, *args, **kwargs)
+
+        submitter_with_arguments._original_name = self.func.__name__  # type: ignore  # noqa: SLF001
         return submitter_with_arguments
-
-    return wrapper
 
 
 class Callback(Generic[T], CallbackProtocol[T]):  # noqa: PYI059
