@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from typing import TYPE_CHECKING, Any, Concatenate, Generic, ParamSpec, TypeVar
+from typing import TYPE_CHECKING, Any, Concatenate, Generic, TypeVar
 
 from aws_durable_execution_sdk_python.config import (
     BatchedInput,
@@ -66,7 +66,6 @@ P = TypeVar("P")  # Payload type
 R = TypeVar("R")  # Result type
 T = TypeVar("T")
 U = TypeVar("U")
-Params = ParamSpec("Params")
 
 
 logger = logging.getLogger(__name__)
@@ -116,7 +115,7 @@ class durable_step(Generic[T]):  # noqa: N801
             return self  # type: ignore
 
         def wrapper(
-            *args: Params.args, **kwargs: Params.kwargs
+            *args: Any, **kwargs: Any
         ) -> Callable[[StepContext], T]:
             def function_with_arguments(context: StepContext) -> T:
                 return self.func(obj, context, *args, **kwargs)  # type: ignore
@@ -127,7 +126,7 @@ class durable_step(Generic[T]):  # noqa: N801
         return wrapper
 
     def __call__(
-        self, *args: Params.args, **kwargs: Params.kwargs
+        self, *args: Any, **kwargs: Any
     ) -> Callable[[StepContext], T]:
         """Called when the decorator is used on a plain function."""
 
@@ -183,7 +182,7 @@ class durable_with_child_context(Generic[T]):  # noqa: N801
         if obj is None:
             return self  # type: ignore
 
-        def wrapper(*args: Params.args, **kwargs: Params.kwargs) -> Callable[[DurableContext], T]:
+        def wrapper(*args: Any, **kwargs: Any) -> Callable[[DurableContext], T]:
             def function_with_arguments(child_context: DurableContext) -> T:
                 return self.func(obj, child_context, *args, **kwargs)  # type: ignore
 
@@ -192,7 +191,7 @@ class durable_with_child_context(Generic[T]):  # noqa: N801
 
         return wrapper
 
-    def __call__(self, *args: Params.args, **kwargs: Params.kwargs) -> Callable[[DurableContext], T]:
+    def __call__(self, *args: Any, **kwargs: Any) -> Callable[[DurableContext], T]:
         """Called when the decorator is used on a plain function."""
 
         def function_with_arguments(child_context: DurableContext) -> T:
@@ -262,7 +261,7 @@ class durable_wait_for_callback(Generic[T]):  # noqa: N801
             return self  # type: ignore
 
         def wrapper(
-            *args: Params.args, **kwargs: Params.kwargs
+            *args: Any, **kwargs: Any
         ) -> Callable[[str, WaitForCallbackContext], T]:
             def submitter_with_arguments(
                 callback_id: str, context: WaitForCallbackContext
@@ -275,7 +274,7 @@ class durable_wait_for_callback(Generic[T]):  # noqa: N801
         return wrapper
 
     def __call__(
-        self, *args: Params.args, **kwargs: Params.kwargs
+        self, *args: Any, **kwargs: Any
     ) -> Callable[[str, WaitForCallbackContext], T]:
         """Called when the decorator is used on a plain function."""
 
