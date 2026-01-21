@@ -1,0 +1,2 @@
+aws_durable_execution_sdk_python
+aws_lambda_powertools
